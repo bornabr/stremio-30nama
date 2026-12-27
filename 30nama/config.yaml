@@ -1,0 +1,34 @@
+name: 30nama for Stremio
+description: Play your 30nama Gold file releases in Stremio
+slug: stremio_30nama
+version: "0.1.0"
+url: https://github.com/bornabr/stremio-30nama
+arch:
+  - aarch64
+  - amd64
+startup: application
+init: false
+ingress: true
+ingress_port: 8098
+panel_title: 30nama for Stremio
+panel_icon: mdi:movie-open-outline
+ports:
+  18443/tcp: 18443
+ports_description:
+  18443/tcp: Private Stremio HTTPS endpoint
+map:
+  - type: ssl
+    read_only: true
+options:
+  hostname: ""
+  https_port: 18443
+  certificate: fullchain.pem
+  private_key: privkey.pem
+schema:
+  hostname: str
+  https_port: port
+  certificate: str
+  private_key: str
+backup_exclude:
+  - state.json
+  - state.tmp

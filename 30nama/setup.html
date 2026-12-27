@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>30nama for Stremio</title>
+<style>
+  :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+  body { max-width: 36rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.55rem; }
+  h2 { font-size: 1.1rem; }
+  section { padding: 1rem 0; border-top: 1px solid GrayText; }
+  button, input { font: inherit; padding: .5rem; }
+  button { cursor: pointer; margin: .25rem .25rem .25rem 0; }
+  input { box-sizing: border-box; width: 100%; }
+  img { width: min(14rem, 85vw); display: block; background: white; }
+  a { color: LinkText; }
+</style>
+<h1>30nama for Stremio</h1>
+<section aria-labelledby="account-title">
+  <h2 id="account-title">Gold account</h2>
+  <p id="account"></p>
+  <button id="start">Sign in with QR code</button>
+  <button id="signout" hidden>Sign out</button>
+  <div id="approval" hidden>
+    <p>Scan the code or open 30nama to approve the sign-in.</p>
+    <img id="qr" alt="30nama sign-in QR code">
+    <p><a id="approve" target="_blank" rel="noreferrer noopener">Approve on 30nama</a></p>
+  </div>
+  <p id="status" role="status"></p>
+</section>
+<section aria-labelledby="install-title">
+  <h2 id="install-title">Install in Stremio</h2>
+  <p id="network"></p>
+  <div id="install" hidden>
+    <label for="url">Private add-on URL</label>
+    <input id="url" readonly autocomplete="off" spellcheck="false">
+    <button id="copy">Copy link</button>
+    <button id="rotate">Replace link</button>
+    <p>Paste the link into Stremio’s add-on search. Keep it private.</p>
+  </div>
+</section>
+<script>
+  const element = id => document.getElementById(id);
+  let currentApproval;
+  let busy = false;
+  async function update(action) {
+    if (busy) return;
+    busy = true;
+    try {
+      const request = action ? {method: 'POST', headers: {'X-30nama-Setup': '1'}} : {};
+      const response = await fetch(action ? 'action/' + action : 'status', request);
+      if (!response.ok) throw Error('Request failed');
+      const data = await response.json();
+      element('account').textContent = data.signed_in ? 'Connected' : 'Sign in to list your Gold files.';
+      element('start').textContent = data.signed_in ? 'Reconnect with QR code' : 'Sign in with QR code';
+      element('signout').hidden = !data.signed_in;
+      element('approval').hidden = !data.approval;
+      if (data.approval && data.approval !== currentApproval) {
+        element('approve').href = data.approval;
+        element('qr').src = 'qr.svg?t=' + Date.now();
+      }
+      currentApproval = data.approval;
+      element('status').textContent = data.message;
+      element('network').textContent = data.install_url ? '' :
+        'Set the HTTPS hostname and certificate in the app configuration to enable the install link.';
+      element('install').hidden = !data.install_url;
+      element('url').value = data.install_url || '';
+    } catch {
+      element('status').textContent = 'Could not reach the app. Reload this page to try again.';
+    } finally {
+      busy = false;
+    }
+  }
+  element('start').onclick = () => update('start');
+  element('signout').onclick = () => update('signout');
+  element('rotate').onclick = () => {
+    if (confirm('Replace the link? Existing installations will stop working.')) update('rotate');
+  };
+  element('copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(element('url').value);
+      element('status').textContent = 'Copied the install link.';
+    } catch {
+      element('url').select();
+    }
+  };
+  update();
+  setInterval(() => update(currentApproval ? 'check' : undefined), 5000);
+</script>
+</html>
