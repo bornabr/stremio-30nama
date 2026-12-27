@@ -1,7 +1,7 @@
 name: 30nama for Stremio
 description: Play your 30nama Gold file releases in Stremio
 slug: stremio_30nama
-version: "0.1.0"
+version: "0.1.1"
 url: https://github.com/bornabr/stremio-30nama
 arch:
   - aarch64

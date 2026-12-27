@@ -26,7 +26,7 @@ INGRESS_PEER = "172.30.32.2"
 LOG = logging.getLogger("stremio_30nama")
 MANIFEST = {
     "id": "com.bornabr.stremio.30nama",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "name": "30nama",
     "description": "Available video files for your 30nama Gold subscription.",
     "resources": ["stream"],
