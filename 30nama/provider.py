@@ -40,6 +40,9 @@ def parse_id(kind, video_id):
 
 
 def imdb_id(post):
+    flat = str(post.get("imdb_id") or "")
+    if TITLE_ID.fullmatch(flat):
+        return flat
     score = post.get("score") or {}
     imdb = score.get("imdb") or {}
     link = str(imdb.get("link", ""))
@@ -154,7 +157,12 @@ class Provider:
         if meta.get("imdb_id", meta.get("id")) != title_id or not meta.get("name"):
             return None
 
-        names = list(dict.fromkeys([meta["name"], re.sub(r"[^\w\s]", " ", meta["name"])]))
+        name = meta["name"]
+        queries = [name, re.sub(r"[^\w\s]", " ", name)]
+        year = str(meta.get("year") or meta.get("releaseInfo") or "")[:4]
+        if re.fullmatch(r"\d{4}", year):
+            queries.append(f"{name} {year}")
+        names = dict.fromkeys(" ".join(query.split()) for query in queries if query.strip())
         for name in names:
             result = self.client.search(" ".join(name.split()))
             posts = result.get("posts") or []

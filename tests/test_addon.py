@@ -49,6 +49,7 @@ class FilesTest(unittest.TestCase):
         self.assertIsNone(parse_id("series", "tt0123456"))
         self.assertIsNone(parse_id("movie", "tt0123456:1:1"))
         self.assertIsNone(parse_id("movie", "https://example.test"))
+        self.assertEqual(imdb_id({"imdb_id": "tt0123456"}), "tt0123456")
         self.assertEqual(imdb_id({"score": {"imdb": {"link": "https://www.imdb.com/title/tt0123456/"}}}),
                          "tt0123456")
 
