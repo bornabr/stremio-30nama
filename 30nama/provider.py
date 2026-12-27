@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import requests
 from sinama import LoginRequired, MemoryStore, NotFound, RateLimited, WebClient, WebTransport, direct
 from sinama.api import Scheduler
+from sinama.web import web_check
 
 VIDEO_NAME = re.compile(r"\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts|mpg|mpeg|wmv|flv|3gp|vob|ogv)$", re.I)
 TITLE_ID = re.compile(r"tt\d{5,12}")
@@ -44,6 +45,19 @@ def imdb_id(post):
     link = str(imdb.get("link", ""))
     match = re.search(r"/title/(tt\d+)(?:[/#?]|$)", link)
     return match[1] if match else None
+
+
+def check_qr(client, code):
+    reply = client.call(f"qrlogin/code/{code}", retry=False)
+    message = reply.get("msg")
+    if not reply.get("success") and (message is None or message == "null"):
+        return False
+    result = web_check("qrlogin", reply)
+    token = (result or {}).get("usertoken")
+    if not token:
+        raise ValueError("QR approval did not return a session")
+    client.set_session(token)
+    return True
 
 
 def files_for(result, episode):

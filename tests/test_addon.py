@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "30nama"))
 from app import Setup, admin_app, stremio_app
-from provider import files_for, imdb_id, parse_id
+from provider import check_qr, files_for, imdb_id, parse_id
 
 
 def file(file_id, name, **fields):
@@ -56,13 +56,16 @@ class FilesTest(unittest.TestCase):
 class FakeClient:
     def __init__(self, token):
         self.token = token
+        self.reply = {"success": True, "result": {"usertoken": "session-secret"}}
 
     def qr_code(self):
         return {"code": "sample-code", "url": "https://30nama.com/auth/sample-code"}
 
-    def qr_check(self, code):
-        self.token = "session-secret"
-        return {"connected": True}
+    def call(self, path, retry):
+        return self.reply
+
+    def set_session(self, token):
+        self.token = token
 
     def clear_session(self):
         self.token = None
@@ -81,6 +84,12 @@ class FakeProvider:
 
 
 class AppTest(unittest.IsolatedAsyncioTestCase):
+    def test_qr_code_can_remain_pending_with_a_string_message(self):
+        client = FakeClient(None)
+        client.reply = {"http_status": 200, "success": False, "msg": "null"}
+        self.assertFalse(check_qr(client, "sample-code"))
+        self.assertIsNone(client.token)
+
     async def test_qr_storage_install_link_and_revocation(self):
         with TemporaryDirectory() as directory:
             path = Path(directory)

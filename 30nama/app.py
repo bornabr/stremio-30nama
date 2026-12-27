@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import ssl
 from time import monotonic
 from urllib.parse import urlsplit
@@ -19,14 +20,14 @@ from qrcode.image.svg import SvgPathImage
 from sinama import LoginRequired, QRCodeExpired, RateLimited, SinamaError
 import requests
 
-from provider import Provider, parse_id
+from provider import Provider, check_qr, parse_id
 
 
 INGRESS_PEER = "172.30.32.2"
 LOG = logging.getLogger("stremio_30nama")
 MANIFEST = {
     "id": "com.bornabr.stremio.30nama",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "name": "30nama",
     "description": "Available video files for your 30nama Gold subscription.",
     "resources": ["stream"],
@@ -111,7 +112,7 @@ class Setup:
                         self.notice = "The code expired. Start a new sign-in."
                     elif now - self.qr["checked"] >= 4:
                         self.qr["checked"] = now
-                        approved = await asyncio.to_thread(client.qr_check, self.qr["code"])
+                        approved = await asyncio.to_thread(check_qr, client, self.qr["code"])
                         if approved and client.token:
                             self.saved["session"] = client.token
                             self.write_state()
@@ -269,8 +270,12 @@ async def main():
     await web.TCPSite(admin, "0.0.0.0", 8098).start()
     LOG.info("Home Assistant setup is listening")
     tls_task = asyncio.create_task(serve_tls(setup, stream, options))
+    shutdown = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(signum, shutdown.set)
     try:
-        await asyncio.Event().wait()
+        await shutdown.wait()
     finally:
         tls_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
