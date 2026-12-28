@@ -21,7 +21,7 @@ class NoRedirects(requests.Session):
         kwargs["allow_redirects"] = False
         reply = super().request(method, url, **kwargs)
         if 300 <= reply.status_code < 400:
-            raise requests.RequestException("Unexpected redirect")
+            raise requests.RequestException("Unexpected redirect", response=reply)
         return reply
 
 
@@ -143,10 +143,12 @@ class Provider:
         )
         self.titles = OrderedDict()
         self.downloads = OrderedDict()
+        self.phase = "initialization"
 
     def match_title(self, kind, title_id):
         if title_id in self.titles:
             return self.titles[title_id]
+        self.phase = "Cinemeta lookup"
         response = self.http.get(
             f"https://v3-cinemeta.strem.io/meta/{kind}/{title_id}.json", timeout=7,
         )
@@ -163,6 +165,7 @@ class Provider:
         if re.fullmatch(r"\d{4}", year):
             queries.append(f"{name} {year}")
         names = dict.fromkeys(" ".join(query.split()) for query in queries if query.strip())
+        self.phase = "30nama title search"
         for name in names:
             result = self.client.search(" ".join(name.split()))
             posts = result.get("posts") or []
@@ -188,6 +191,7 @@ class Provider:
             cached = self.downloads.get(post_id)
             if cached and monotonic() - cached[0] < 45:
                 return files_for(cached[1], episode)
+            self.phase = "30nama file listing"
             result = self.client.download(post_id)
             self.downloads[post_id] = (monotonic(), result)
             if len(self.downloads) > 24:
@@ -201,3 +205,24 @@ class Provider:
         except RateLimited as exc:
             self.scheduler.pause(max(60, exc.retry_after or 0))
             raise
+
+
+def failure_category(error):
+    """Log the response status and exception types without URLs, headers or account details."""
+    status = getattr(error, "status", None)
+    cause = error
+    labels = []
+    for _ in range(6):
+        if not isinstance(cause, BaseException):
+            break
+        labels.append(type(cause).__name__)
+        response = getattr(cause, "response", None)
+        if response is not None:
+            status = response.status_code
+        child = cause.__cause__ or getattr(cause, "reason", None)
+        if child is None and cause.args and isinstance(cause.args[0], BaseException):
+            child = cause.args[0]
+        if child is cause:
+            break
+        cause = child
+    return " / ".join(labels) + (f", HTTP {status}" if isinstance(status, int) else "")

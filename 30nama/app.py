@@ -20,14 +20,14 @@ from qrcode.image.svg import SvgPathImage
 from sinama import LoginRequired, QRCodeExpired, RateLimited, SinamaError
 import requests
 
-from provider import Provider, check_qr, parse_id
+from provider import Provider, check_qr, failure_category, parse_id
 
 
 INGRESS_PEER = "172.30.32.2"
 LOG = logging.getLogger("stremio_30nama")
 MANIFEST = {
     "id": "com.bornabr.stremio.30nama",
-    "version": "0.1.3",
+    "version": "0.1.4",
     "name": "30nama",
     "description": "Available video files for your 30nama Gold subscription.",
     "resources": ["stream"],
@@ -137,7 +137,7 @@ class Setup:
                 if isinstance(exc, RateLimited):
                     self.provider.scheduler.pause(max(60, exc.retry_after or 0))
                     self.qr = None
-                LOG.warning("30nama setup request failed (%s)", type(exc).__name__)
+                LOG.warning("30nama setup request failed (%s)", failure_category(exc))
                 if action == "signout":
                     self.notice = "Signed out locally. 30nama did not confirm session revocation."
                 elif action == "check" and self.qr:
@@ -152,12 +152,15 @@ class Setup:
             return None
         async with self.lock:
             try:
-                return await asyncio.to_thread(self.provider.streams, kind, identity)
+                files = await asyncio.to_thread(self.provider.streams, kind, identity)
+                if files and self.notice == "30nama could not list files. Check your subscription or try again later.":
+                    self.notice = ""
+                return files
             except LoginRequired:
                 self.clear_session()
                 self.notice = "30nama requires a new sign-in."
             except (SinamaError, requests.RequestException, ValueError, TypeError, KeyError) as exc:
-                LOG.warning("30nama file lookup failed (%s)", type(exc).__name__)
+                LOG.warning("%s failed (%s)", self.provider.phase, failure_category(exc))
                 self.notice = "30nama could not list files. Check your subscription or try again later."
             return []
 
@@ -285,5 +288,5 @@ async def main():
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     asyncio.run(main())
