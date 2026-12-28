@@ -20,14 +20,14 @@ from qrcode.image.svg import SvgPathImage
 from sinama import LoginRequired, QRCodeExpired, RateLimited, SinamaError
 import requests
 
-from provider import Provider, check_qr, failure_category, parse_id
+from provider import CoolingDown, Provider, check_qr, failure_category, parse_id
 
 
 INGRESS_PEER = "172.30.32.2"
 LOG = logging.getLogger("stremio_30nama")
 MANIFEST = {
     "id": "com.bornabr.stremio.30nama",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "name": "30nama",
     "description": "Available video files for your 30nama Gold subscription.",
     "resources": ["stream"],
@@ -148,9 +148,12 @@ class Setup:
             return self.status()
 
     async def streams(self, kind, identity):
-        if self.lock.locked():
+        # A second device can reuse the first device's result once its request finishes.
+        try:
+            await asyncio.wait_for(self.lock.acquire(), timeout=5)
+        except TimeoutError:
             return None
-        async with self.lock:
+        try:
             try:
                 files = await asyncio.to_thread(self.provider.streams, kind, identity)
                 if files and self.notice == "30nama could not list files. Check your subscription or try again later.":
@@ -159,10 +162,15 @@ class Setup:
             except LoginRequired:
                 self.clear_session()
                 self.notice = "30nama requires a new sign-in."
+            except (RateLimited, CoolingDown):
+                self.notice = "30nama is limiting requests. Try again in a minute."
+                return None
             except (SinamaError, requests.RequestException, ValueError, TypeError, KeyError) as exc:
                 LOG.warning("%s failed (%s)", self.provider.phase, failure_category(exc))
                 self.notice = "30nama could not list files. Check your subscription or try again later."
             return []
+        finally:
+            self.lock.release()
 
 
 def admin_app(setup, ingress_peer=INGRESS_PEER):

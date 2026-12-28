@@ -2,18 +2,45 @@
 
 import re
 from collections import OrderedDict
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import urlsplit
 
 import requests
-from sinama import LoginRequired, MemoryStore, NotFound, RateLimited, WebClient, WebTransport, direct
-from sinama.api import Scheduler
+from sinama import LoginRequired, MemoryStore, NotFound, RateLimited, SinamaError, WebClient, WebTransport, direct
 from sinama.web import web_check
 
 VIDEO_NAME = re.compile(r"\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts|mpg|mpeg|wmv|flv|3gp|vob|ogv)$", re.I)
 TITLE_ID = re.compile(r"tt\d{5,12}")
 EPISODE_ID = re.compile(r"(tt\d{5,12}):(\d{1,3}):(\d{1,5})")
 EPISODE_NAME = re.compile(r"(?<![a-z0-9])s(\d{1,3})[ ._-]*e(\d{1,5})(?!\d)", re.I)
+FILE_CACHE_SECONDS = 90
+
+
+class CoolingDown(SinamaError):
+    """30nama asked the app to pause its requests."""
+
+
+class RequestPacer:
+    """Allow two consecutive calls after idle time, with a sustained rate of 24 per minute."""
+
+    def __init__(self, clock=monotonic, wait=sleep):
+        self.clock = clock
+        self.wait = wait
+        self.next_slot = 0.0
+        self.pause_until = 0.0
+
+    def run(self, request):
+        now = self.clock()
+        if now < self.pause_until:
+            raise CoolingDown("30nama requests are paused")
+        delay = self.next_slot - 2.5 - now
+        if delay > 0:
+            self.wait(delay)
+        self.next_slot = max(self.next_slot, self.clock()) + 2.5
+        return request()
+
+    def pause(self, seconds):
+        self.pause_until = max(self.pause_until, self.clock() + seconds)
 
 
 class NoRedirects(requests.Session):
@@ -136,7 +163,7 @@ class Provider:
         session = NoRedirects()
         session.trust_env = False
         self.http = session
-        self.scheduler = Scheduler(min_gap=2.5, max_in_flight=1)
+        self.scheduler = RequestPacer()
         self.client = WebClient(
             token=token, store=MemoryStore(), persist=False,
             transport=WebTransport(session=session, scheduler=self.scheduler, timeout=9, backoff=()),
@@ -145,12 +172,26 @@ class Provider:
         self.downloads = OrderedDict()
         self.phase = "initialization"
 
+    def read(self, request, *args, **kwargs):
+        """Retry one dropped connection for read operations on a fresh socket."""
+        try:
+            return request(*args, **kwargs)
+        except (SinamaError, requests.RequestException) as error:
+            connection = error if isinstance(error, requests.RequestException) else error.__cause__
+            if not isinstance(connection, (requests.ConnectionError, requests.ReadTimeout)):
+                raise
+            if isinstance(connection, (requests.exceptions.SSLError, requests.exceptions.ProxyError)):
+                raise
+            self.http.close()
+            return request(*args, **kwargs)
+
     def match_title(self, kind, title_id):
         if title_id in self.titles:
+            self.titles.move_to_end(title_id)
             return self.titles[title_id]
         self.phase = "Cinemeta lookup"
-        response = self.http.get(
-            f"https://v3-cinemeta.strem.io/meta/{kind}/{title_id}.json", timeout=7,
+        response = self.read(
+            self.http.get, f"https://v3-cinemeta.strem.io/meta/{kind}/{title_id}.json", timeout=5,
         )
         if response.status_code == 404:
             return None
@@ -167,7 +208,7 @@ class Provider:
         names = dict.fromkeys(" ".join(query.split()) for query in queries if query.strip())
         self.phase = "30nama title search"
         for name in names:
-            result = self.client.search(" ".join(name.split()))
+            result = self.read(self.client.search, name)
             posts = result.get("posts") or []
             matches = [str(post["id"]) for post in posts if post.get("id") and imdb_id(post) == title_id]
             matches = list(dict.fromkeys(matches))
@@ -189,11 +230,13 @@ class Provider:
             if not post_id:
                 return []
             cached = self.downloads.get(post_id)
-            if cached and monotonic() - cached[0] < 45:
+            if cached and monotonic() - cached[0] < FILE_CACHE_SECONDS:
+                self.downloads.move_to_end(post_id)
                 return files_for(cached[1], episode)
             self.phase = "30nama file listing"
-            result = self.client.download(post_id)
+            result = self.read(self.client.download, post_id)
             self.downloads[post_id] = (monotonic(), result)
+            self.downloads.move_to_end(post_id)
             if len(self.downloads) > 24:
                 self.downloads.popitem(last=False)
             return files_for(result, episode)
@@ -220,8 +263,8 @@ def failure_category(error):
         if response is not None:
             status = response.status_code
         child = cause.__cause__ or getattr(cause, "reason", None)
-        if child is None and cause.args and isinstance(cause.args[0], BaseException):
-            child = cause.args[0]
+        if child is None:
+            child = next((value for value in cause.args if isinstance(value, BaseException)), None)
         if child is cause:
             break
         cause = child

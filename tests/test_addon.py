@@ -1,14 +1,17 @@
+import asyncio
 import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock
 
 from aiohttp.test_utils import TestClient, TestServer
+import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "30nama"))
 from app import Setup, admin_app, stremio_app
-from provider import check_qr, files_for, imdb_id, parse_id
+from provider import CoolingDown, Provider, RequestPacer, check_qr, files_for, imdb_id, parse_id
 
 
 def file(file_id, name, **fields):
@@ -84,6 +87,37 @@ class FakeProvider:
         return [{"name": "30nama", "url": "https://media.example/movie.mkv"}]
 
 
+class LookupTest(unittest.TestCase):
+    def test_pacer_allows_two_idle_requests_and_respects_cooldown(self):
+        now = [50.0]
+
+        def wait(seconds):
+            now[0] += seconds
+
+        pacer = RequestPacer(clock=lambda: now[0], wait=wait)
+        self.assertEqual([pacer.run(lambda: now[0]) for _ in range(4)], [50, 50, 52.5, 55])
+        pacer.pause(60)
+        with self.assertRaises(CoolingDown):
+            pacer.run(lambda: now[0])
+        now[0] += 60
+        self.assertEqual(pacer.run(lambda: now[0]), 115)
+
+    def test_read_retries_one_dropped_connection_on_a_fresh_socket(self):
+        provider = Provider()
+        provider.http = Mock()
+        operation = Mock(side_effect=[requests.ConnectionError("Connection closed"), "ok"])
+        self.assertEqual(provider.read(operation, "movie"), "ok")
+        self.assertEqual(operation.call_count, 2)
+        provider.http.close.assert_called_once()
+
+    def test_read_propagates_certificate_error_without_retry(self):
+        provider = Provider()
+        operation = Mock(side_effect=requests.exceptions.SSLError("Certificate refused"))
+        with self.assertRaises(requests.exceptions.SSLError):
+            provider.read(operation)
+        operation.assert_called_once()
+
+
 class AppTest(unittest.IsolatedAsyncioTestCase):
     def test_qr_code_can_remain_pending_with_a_string_message(self):
         client = FakeClient(None)
@@ -133,3 +167,14 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
             async with TestClient(TestServer(admin_app(setup))) as outsider:
                 result = await outsider.get("/status")
                 self.assertEqual(result.status, 403)
+
+    async def test_simultaneous_requests_can_both_receive_results(self):
+        with TemporaryDirectory() as directory:
+            setup = Setup(Path(directory), {}, FakeProvider)
+            await setup.lock.acquire()
+            first = asyncio.create_task(setup.streams("movie", ("tt0123456", None)))
+            second = asyncio.create_task(setup.streams("movie", ("tt0123456", None)))
+            await asyncio.sleep(0)
+            setup.lock.release()
+            for result in await asyncio.gather(first, second):
+                self.assertEqual(result[0]["name"], "30nama")

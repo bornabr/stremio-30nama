@@ -2,7 +2,11 @@ __pycache__/
 *.py[cod]
 .venv/
 .env
+.env.*
 *.pem
+*.key
+*.p12
+*.pfx
 state*.json
 options.json
 .DS_Store

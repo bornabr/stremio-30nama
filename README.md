@@ -19,7 +19,7 @@ Install a private Stremio add-on on Home Assistant OS. Open a movie or episode i
 
 The app verifies the IMDb ID before listing files. For series it also matches the selected season and episode. The selected file's codec, container and audio must be supported by your Stremio client and device. Your device fetches the video from 30nama. The app does not download video, relay video or transcode files.
 
-Start on home Wi-Fi. File URLs may be tied to the public IP that requested them. A VPN connection to the add-on by itself may leave playback on a different public IP. Verify remote use with 30nama before relying on it. [30nama terms](https://30nama.com/ToS)
+Start on home Wi-Fi. There are two connections. Stremio asks the Home Assistant app for the file list, then asks 30nama for the video. A private VPN route to the Home Assistant machine can deliver the list while the video request still goes out through cellular or another Wi-Fi network. The player may keep loading if 30nama expects the same public IP that requested the file link. Verify remote use with 30nama before relying on it. [30nama terms](https://30nama.com/ToS)
 
 ## Development
 
